@@ -2,14 +2,17 @@ package com.example.voiceeventalarm
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.Gravity
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.gson.Gson
@@ -27,6 +30,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listContainer: LinearLayout
     private lateinit var etAiCommand: EditText
     private lateinit var btnAiSend: Button
+
+    // 接收語音辨識文字，直接填入 Gemini 指令輸入框（可再用手機鍵盤修改）
+    private val speechLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                val current = etAiCommand.text.toString()
+                val updated = if (current.isBlank()) spoken else "$current $spoken"
+                etAiCommand.setText(updated)
+                etAiCommand.setSelection(updated.length)
+                etAiCommand.requestFocus()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,7 +66,7 @@ class MainActivity : AppCompatActivity() {
         }
         val titleView = TextView(this).apply {
             text = "📅 AI 行事曆鬧鐘"
-            textSize = 24f
+            textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#111827"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -68,7 +85,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnApiKey)
         root.addView(topBar)
 
-        // Gemini AI 智慧編輯助理區塊
+        // Gemini AI 智慧編輯助理區塊（支援語音轉文字 + 手動鍵盤編輯）
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -82,24 +99,54 @@ class MainActivity : AppCompatActivity() {
             layoutParams = p
         }
         val tvAiHint = TextView(this).apply {
-            text = "✨ 讓 Gemini 幫你新增、修改或刪除事件："
+            text = "✨ 語音或打字讓 Gemini 新增、修改或刪除事件："
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#3730A3"))
         }
-        etAiCommand = EditText(this).apply {
-            hint = "例：12/12到12/15每天中午12點、下午1點跟晚上7點吃藥"
-            textSize = 14f
-            setBackgroundColor(Color.WHITE)
-            setPadding(24, 20, 24, 20)
+
+        // 輸入框 + 麥克風按鈕橫向並排
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = 16; bottomMargin = 16
             }
             layoutParams = p
         }
+
+        etAiCommand = EditText(this).apply {
+            hint = "可點右側🎤語音輸入，或直接打字修改..."
+            textSize = 14f
+            minLines = 2
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = 20f
+            }
+            setPadding(24, 20, 24, 20)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 12
+            }
+        }
+
+        val btnMic = Button(this).apply {
+            text = "🎤\n語音"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0EA5E9"))
+                cornerRadius = 20f
+            }
+            setPadding(24, 16, 24, 16)
+            setOnClickListener { startVoiceToEditText() }
+        }
+
+        inputRow.addView(etAiCommand)
+        inputRow.addView(btnMic)
+
         btnAiSend = Button(this).apply {
             text = "🪄 送出給 Gemini 執行"
-            textSize = 14f
+            textSize = 15f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#4F46E5"))
@@ -111,7 +158,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         aiCard.addView(tvAiHint)
-        aiCard.addView(etAiCommand)
+        aiCard.addView(inputRow)
         aiCard.addView(btnAiSend)
         root.addView(aiCard)
 
@@ -211,13 +258,25 @@ class MainActivity : AppCompatActivity() {
         refreshList()
     }
 
+    private fun startVoiceToEditText() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-TW")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "請說出要給 Gemini 的排程或修改指令...")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "找不到語音輸入服務，請直接使用鍵盤輸入或點擊鍵盤上的麥克風", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun refreshList() {
         val dateStr = EventStorage.formatDate(selectedDateMillis)
         val dayStart = EventStorage.parseDateStart(dateStr)
         val dayEnd = EventStorage.parseDateEnd(dateStr)
 
         val allEvents = EventStorage.getAll(this)
-        // 篩選出涵蓋「選定日期」的事件
         val dayEvents = allEvents.filter { it.startDateMillis <= dayEnd && it.endDateMillis >= dayStart }
             .sortedBy { it.nextTriggerMillis }
 
@@ -345,11 +404,11 @@ class MainActivity : AppCompatActivity() {
     private fun showApiKeyDialog() {
         val etKey = EditText(this).apply {
             setText(EventStorage.getApiKey(this@MainActivity))
-            hint = "貼上 Google AI Studio API Key (AIza...)"
+            hint = "貼上 Google AI Studio API Key (AQ.Ab...)"
         }
         AlertDialog.Builder(this)
             .setTitle("設定 Gemini API Key")
-            .setMessage("可至 aistudio.google.com 免費取得 API Key，設定後即可讓 Gemini 直接幫你新增、修改或刪除行事曆事件。")
+            .setMessage("設定後即可讓 Gemini 直接幫你新增、修改或刪除行事曆事件。")
             .setView(etKey)
             .setPositiveButton("儲存") { _, _ ->
                 EventStorage.saveApiKey(this, etKey.text.toString())
@@ -470,7 +529,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestAllPermissions() {
-        val perms = mutableListOf<String>()
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
