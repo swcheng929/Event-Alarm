@@ -16,6 +16,8 @@ jobs:
           distribution: 'temurin'
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - name: Generate Gradle Wrapper & Build
         run: |
           gradle wrapper --gradle-version 8.7
