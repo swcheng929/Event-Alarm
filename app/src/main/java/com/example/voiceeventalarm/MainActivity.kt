@@ -29,7 +29,10 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     private var selectedDateMillis: Long = System.currentTimeMillis()
+    private var showAllEventsMode: Boolean = true // 預設顯示全部排程，點選月曆日期時切換為看當日
+    private lateinit var calendarView: CalendarView
     private lateinit var tvSelectedDateTitle: TextView
+    private lateinit var btnToggleFilter: Button
     private lateinit var listContainer: LinearLayout
     private lateinit var etAiCommand: EditText
     private lateinit var btnAiSend: Button
@@ -39,7 +42,7 @@ class MainActivity : AppCompatActivity() {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 val current = etAiCommand.text.toString()
-                val updated = if (current.isBlank()) spoken else "$current $spoken"
+                val updated = if (current.isBlank()) spoken else "$current$spoken"
                 etAiCommand.setText(updated)
                 etAiCommand.setSelection(updated.length)
                 etAiCommand.requestFocus()
@@ -176,12 +179,13 @@ class MainActivity : AppCompatActivity() {
             }
             layoutParams = p
         }
-        val calendarView = CalendarView(this).apply {
+        calendarView = CalendarView(this).apply {
             setOnDateChangeListener { _, year, month, dayOfMonth ->
                 val c = Calendar.getInstance().apply {
                     set(year, month, dayOfMonth, 12, 0, 0)
                 }
                 selectedDateMillis = c.timeInMillis
+                showAllEventsMode = false // 使用者手動點選某一天時，切換為篩選該日事件
                 refreshList()
             }
         }
@@ -228,6 +232,7 @@ class MainActivity : AppCompatActivity() {
                     nextTriggerMillis = now + 10_000
                 )
                 EventStorage.addOrUpdate(this@MainActivity, item)
+                showAllEventsMode = true
                 refreshList()
                 Toast.makeText(this@MainActivity, "請切靜音並鎖屏，10秒後測試！", Toast.LENGTH_SHORT).show()
             }
@@ -236,14 +241,34 @@ class MainActivity : AppCompatActivity() {
         actionRow.addView(btnTest10s)
         root.addView(actionRow)
 
-        // 選定日期事件標題與清單
-        tvSelectedDateTitle = TextView(this).apply {
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1F2937"))
+        // 選定日期事件標題 + 「顯示全部 / 僅看當日」切換鈕
+        val listHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, 16)
         }
-        root.addView(tvSelectedDateTitle)
+        tvSelectedDateTitle = TextView(this).apply {
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1F2937"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        btnToggleFilter = Button(this).apply {
+            text = "顯示全部"
+            textSize = 12f
+            setTextColor(Color.parseColor("#1D4ED8"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#DBEAFE"))
+                cornerRadius = 16f
+            }
+            setOnClickListener {
+                showAllEventsMode = !showAllEventsMode
+                refreshList()
+            }
+        }
+        listHeaderRow.addView(tvSelectedDateTitle)
+        listHeaderRow.addView(btnToggleFilter)
+        root.addView(listHeaderRow)
 
         listContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -277,16 +302,31 @@ class MainActivity : AppCompatActivity() {
         val dayStart = EventStorage.parseDateStart(dateStr)
         val dayEnd = EventStorage.parseDateEnd(dateStr)
 
-        val allEvents = EventStorage.getAll(this)
-        val dayEvents = allEvents.filter { it.startDateMillis <= dayEnd && it.endDateMillis >= dayStart }
-            .sortedBy { it.nextTriggerMillis }
+        val allEvents = EventStorage.getAll(this).sortedBy { it.nextTriggerMillis }
+        val displayEvents = if (showAllEventsMode) {
+            allEvents
+        } else {
+            allEvents.filter { it.startDateMillis <= dayEnd && it.endDateMillis >= dayStart }
+        }
 
-        tvSelectedDateTitle.text = "📌 $dateStr 的提醒事件 (${dayEvents.size} 筆) / 全部共 ${allEvents.size} 筆"
+        if (showAllEventsMode) {
+            tvSelectedDateTitle.text = "📋 全部排程事件 (共 ${allEvents.size} 筆)"
+            btnToggleFilter.text = "只看 $dateStr"
+        } else {
+            tvSelectedDateTitle.text = "📌 $dateStr 事件 (${displayEvents.size}/${allEvents.size} 筆)"
+            btnToggleFilter.text = "顯示全部 (${allEvents.size})"
+        }
+
         listContainer.removeAllViews()
 
-        if (dayEvents.isEmpty()) {
+        if (displayEvents.isEmpty()) {
+            val emptyMsg = if (allEvents.isNotEmpty() && !showAllEventsMode) {
+                "$dateStr 沒有事件，但其他日期共有 ${allEvents.size} 筆排程（可點右上角「顯示全部」查看）。"
+            } else {
+                "目前沒有任何排程事件，請用上方 Gemini 指令或「➕ 手動新增」建立。"
+            }
             listContainer.addView(TextView(this).apply {
-                text = "這一天沒有安排事件，可點擊上方「➕ 手動新增」或點選月曆其他日期查看。"
+                text = emptyMsg
                 textSize = 14f
                 setTextColor(Color.GRAY)
                 setPadding(8, 16, 8, 32)
@@ -294,7 +334,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        dayEvents.forEach { item ->
+        displayEvents.forEach { item ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -351,7 +391,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 視覺化日曆 + 時鐘選擇器 + 「是否重複每天同時間提醒」開關
     private fun showManualAddDialog() {
         val scroll = ScrollView(this)
         val box = LinearLayout(this).apply {
@@ -403,21 +442,20 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = 18f
             }
             setPadding(24, 24, 24, 24)
-            visibility = View.GONE // 預設關閉重複時隱藏結束日期
+            visibility = View.GONE
             val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = 16
             }
             layoutParams = p
         }
 
-        // 切換「是否每天重複」開關時的動態顯示
         switchRepeat.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 btnStartDate.text = "📅 開始日期：${formatCal(startCal)} (點擊選擇)"
                 btnEndDate.visibility = View.VISIBLE
                 if (endCal.timeInMillis <= startCal.timeInMillis) {
                     endCal.timeInMillis = startCal.timeInMillis
-                    endCal.add(Calendar.DAY_OF_YEAR, 3) // 預設幫往後推3天方便修改
+                    endCal.add(Calendar.DAY_OF_YEAR, 3)
                     btnEndDate.text = "📅 重複結束日期：${formatCal(endCal)} (點擊選擇)"
                 }
             } else {
@@ -581,6 +619,9 @@ class MainActivity : AppCompatActivity() {
                         nextTriggerMillis = nextTrigger
                     )
                     EventStorage.addOrUpdate(this, item)
+                    selectedDateMillis = startMs
+                    calendarView.date = startMs
+                    showAllEventsMode = true
                     refreshList()
                     Toast.makeText(this, "✅ 已建立！下次提醒：${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
                     dialog.dismiss()
@@ -630,7 +671,7 @@ class MainActivity : AppCompatActivity() {
         val todayStr = EventStorage.formatDate(System.currentTimeMillis())
 
         val systemInstruction = """
-            你是行事曆事件編輯助手。今天日期是 $todayStr。
+            你是行事曆事件編輯助手。今天日期是 $todayStr (目前年份為 ${todayStr.substring(0, 4)})。
             使用者目前的所有事件清單 JSON 如下：
             ${Gson().toJson(currentEvents)}
 
@@ -638,8 +679,8 @@ class MainActivity : AppCompatActivity() {
             每個物件格式必須嚴格包含：
             - "id": 若是修改現有事件請保留原 id，若是新增事件請產生新的 UUID 字串
             - "title": 事件標題字串
-            - "startDate": "yyyy-MM-dd"
-            - "endDate": "yyyy-MM-dd"
+            - "startDate": "yyyy-MM-dd" (若未指定年份，請使用目前年份 ${todayStr.substring(0, 4)}，若該月日已過則順延至明年)
+            - "endDate": "yyyy-MM-dd" (若為單日事件則與 startDate 相同)
             - "dailyTimes": 字串陣列，24小時制 "HH:mm"，例如 ["12:00", "13:00", "19:00"]
             若使用者要求刪除某事件，請直接從回傳陣列中移除該事件。
         """.trimIndent()
@@ -667,7 +708,7 @@ class MainActivity : AppCompatActivity() {
                 val responseText = if (conn.responseCode in 200..299) {
                     conn.inputStream.bufferedReader().readText()
                 } else {
-                    throw Exception("HTTP ${conn.responseCode}: ${conn.errorStream?.bufferedReader()?.readText()}")
+                    throw Exception("HTTP ${conn.responseCode}:${conn.errorStream?.bufferedReader()?.readText()}")
                 }
 
                 val jsonRes = JSONObject(responseText)
@@ -682,6 +723,7 @@ class MainActivity : AppCompatActivity() {
                 val arr = JSONArray(rawArrayText)
                 val updatedList = mutableListOf<EventItem>()
                 val now = System.currentTimeMillis()
+                var expiredCount = 0
 
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
@@ -695,34 +737,7 @@ class MainActivity : AppCompatActivity() {
                     val nextTrigger = EventStorage.computeNextTrigger(startMs, endMs, times, now)
                     if (nextTrigger > 0L) {
                         updatedList.add(EventItem(id, title, startMs, endMs, times, nextTrigger))
+                    } else {
+                        expiredCount++
                     }
                 }
-
-                EventStorage.saveAll(this, updatedList)
-
-                runOnUiThread {
-                    btnAiSend.isEnabled = true
-                    btnAiSend.text = "🪄 送出給 Gemini 執行"
-                    etAiCommand.setText("")
-                    refreshList()
-                    Toast.makeText(this, "✨ Gemini 已完成更新！(目前共 ${updatedList.size} 筆有效事件)", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    btnAiSend.isEnabled = true
-                    btnAiSend.text = "🪄 送出給 Gemini 執行"
-                    Toast.makeText(this, "執行失敗：${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    private fun requestAllPermissions() {
-        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 100)
-    }
-}
