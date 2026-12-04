@@ -74,7 +74,7 @@ class AlarmDisplayActivity : AppCompatActivity() {
                 setTextColor(Color.parseColor("#F9FAFB"))
             }
             val tvTime = TextView(this).apply {
-                text = "觸發時間：${VoiceParser.formatTime(event.nextTriggerMillis)}"
+                text = "觸發時間：${EventStorage.formatDateTime(event.nextTriggerMillis)}"
                 textSize = 14f
                 setTextColor(Color.parseColor("#93C5FD"))
                 setPadding(0, 10, 0, 0)
@@ -159,15 +159,19 @@ class AlarmDisplayActivity : AppCompatActivity() {
     }
 
     private fun completeAndCleanup() {
+        val now = System.currentTimeMillis()
         dueEvents.forEach { event ->
-            val nextDayCal = Calendar.getInstance().apply {
-                timeInMillis = event.nextTriggerMillis
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-            if (nextDayCal.timeInMillis <= event.endDateMillis) {
-                event.nextTriggerMillis = nextDayCal.timeInMillis
+            val nextTime = EventStorage.computeNextTrigger(
+                event.startDateMillis,
+                event.endDateMillis,
+                event.dailyTimes,
+                maxOf(now, event.nextTriggerMillis)
+            )
+            if (nextTime > 0L) {
+                event.nextTriggerMillis = nextTime
                 EventStorage.addOrUpdate(this, event)
             } else {
+                // 所有日期與所有時段都已結束，自動刪除事件
                 EventStorage.removeById(this, event.id)
             }
         }
