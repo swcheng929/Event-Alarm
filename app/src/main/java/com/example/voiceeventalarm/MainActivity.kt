@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     private var selectedDateMillis: Long = System.currentTimeMillis()
-    private var showAllEventsMode: Boolean = true // 預設顯示全部排程，點選月曆日期時切換為看當日
+    private var showAllEventsMode: Boolean = true
     private lateinit var calendarView: CalendarView
     private lateinit var tvSelectedDateTitle: TextView
     private lateinit var btnToggleFilter: Button
@@ -42,7 +42,7 @@ class MainActivity : AppCompatActivity() {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 val current = etAiCommand.text.toString()
-                val updated = if (current.isBlank()) spoken else "$current$spoken"
+                val updated = if (current.isBlank()) spoken else "$current $spoken"
                 etAiCommand.setText(updated)
                 etAiCommand.setSelection(updated.length)
                 etAiCommand.requestFocus()
@@ -185,7 +185,7 @@ class MainActivity : AppCompatActivity() {
                     set(year, month, dayOfMonth, 12, 0, 0)
                 }
                 selectedDateMillis = c.timeInMillis
-                showAllEventsMode = false // 使用者手動點選某一天時，切換為篩選該日事件
+                showAllEventsMode = false
                 refreshList()
             }
         }
@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         actionRow.addView(btnTest10s)
         root.addView(actionRow)
 
-        // 選定日期事件標題 + 「顯示全部 / 僅看當日」切換鈕
+        // 選定日期事件標題與「顯示全部 / 僅看當日」切換鈕
         val listHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -708,7 +708,7 @@ class MainActivity : AppCompatActivity() {
                 val responseText = if (conn.responseCode in 200..299) {
                     conn.inputStream.bufferedReader().readText()
                 } else {
-                    throw Exception("HTTP ${conn.responseCode}:${conn.errorStream?.bufferedReader()?.readText()}")
+                    throw Exception("HTTP ${conn.responseCode}: ${conn.errorStream?.bufferedReader()?.readText()}")
                 }
 
                 val jsonRes = JSONObject(responseText)
@@ -741,3 +741,45 @@ class MainActivity : AppCompatActivity() {
                         expiredCount++
                     }
                 }
+
+                EventStorage.saveAll(this, updatedList)
+
+                runOnUiThread {
+                    btnAiSend.isEnabled = true
+                    btnAiSend.text = "🪄 送出給 Gemini 執行"
+                    etAiCommand.setText("")
+
+                    val nearest = updatedList.minByOrNull { it.nextTriggerMillis }
+                    if (nearest != null) {
+                        selectedDateMillis = nearest.startDateMillis
+                        calendarView.date = nearest.startDateMillis
+                    }
+                    showAllEventsMode = true
+                    refreshList()
+
+                    val msg = if (expiredCount > 0) {
+                        "✨ 已更新 ${updatedList.size} 筆（另有 $expiredCount 筆因時間已過期未排入）"
+                    } else {
+                        "✨ Gemini 已完成更新！(目前共 ${updatedList.size} 筆排程事件)"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    btnAiSend.isEnabled = true
+                    btnAiSend.text = "🪄 送出給 Gemini 執行"
+                    Toast.makeText(this, "執行失敗：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun requestAllPermissions() {
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 100)
+    }
+}
