@@ -2,6 +2,8 @@ package com.example.voiceeventalarm
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -11,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -31,7 +34,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etAiCommand: EditText
     private lateinit var btnAiSend: Button
 
-    // 接收語音辨識文字，直接填入 Gemini 指令輸入框（可再用手機鍵盤修改）
     private val speechLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -85,7 +87,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnApiKey)
         root.addView(topBar)
 
-        // Gemini AI 智慧編輯助理區塊（支援語音轉文字 + 手動鍵盤編輯）
+        // Gemini AI 智慧編輯助理區塊
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -105,7 +107,6 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#3730A3"))
         }
 
-        // 輸入框 + 麥克風按鈕橫向並排
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -116,7 +117,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         etAiCommand = EditText(this).apply {
-            hint = "可點右側🎤語音輸入，或直接打字修改..."
+            hint = "點右側🎤語音輸入，或直接用鍵盤打字修改..."
             textSize = 14f
             minLines = 2
             background = GradientDrawable().apply {
@@ -196,14 +197,14 @@ class MainActivity : AppCompatActivity() {
             layoutParams = p
         }
         val btnAddManual = Button(this).apply {
-            text = "➕ 手動新增事件"
-            textSize = 15f
+            text = "➕ 手動新增 (日曆/時鐘)"
+            textSize = 14f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2563EB"))
                 cornerRadius = 24f
             }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
                 rightMargin = 12
             }
             setOnClickListener { showManualAddDialog() }
@@ -216,7 +217,7 @@ class MainActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#DBEAFE"))
                 cornerRadius = 24f
             }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.65f)
             setOnClickListener {
                 val now = System.currentTimeMillis()
                 val item = EventItem(
@@ -267,7 +268,7 @@ class MainActivity : AppCompatActivity() {
         try {
             speechLauncher.launch(intent)
         } catch (e: Exception) {
-            Toast.makeText(this, "找不到語音輸入服務，請直接使用鍵盤輸入或點擊鍵盤上的麥克風", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "無法啟動語音辨識，請確認手機已安裝 Google 語音服務", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -285,7 +286,7 @@ class MainActivity : AppCompatActivity() {
 
         if (dayEvents.isEmpty()) {
             listContainer.addView(TextView(this).apply {
-                text = "這一天沒有安排事件，可點擊上方「➕ 手動新增事件」或用 Gemini 建立。"
+                text = "這一天沒有安排事件，可點擊上方「➕ 手動新增」或點選月曆其他日期查看。"
                 textSize = 14f
                 setTextColor(Color.GRAY)
                 setPadding(8, 16, 8, 32)
@@ -318,9 +319,11 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#111827"))
             }
-            val rangeText = "${EventStorage.formatDate(item.startDateMillis)} ~ ${EventStorage.formatDate(item.endDateMillis)}"
+            val startStr = EventStorage.formatDate(item.startDateMillis)
+            val endStr = EventStorage.formatDate(item.endDateMillis)
+            val modeText = if (startStr == endStr) "單日提醒 ($startStr)" else "每天重複 ($startStr ~ $endStr)"
             val tvDetail = TextView(this).apply {
-                text = "區間：$rangeText\n每日時段：${item.dailyTimes.joinToString(", ")}\n下次響鈴：${EventStorage.formatDateTime(item.nextTriggerMillis)}"
+                text = "模式：$modeText\n提醒時段：${item.dailyTimes.joinToString(", ")}\n下次響鈴：${EventStorage.formatDateTime(item.nextTriggerMillis)}"
                 textSize = 13f
                 setTextColor(Color.parseColor("#4B5563"))
                 setPadding(0, 8, 0, 0)
@@ -348,57 +351,243 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // 視覺化日曆 + 時鐘選擇器 + 「是否重複每天同時間提醒」開關
     private fun showManualAddDialog() {
-        val defaultDate = EventStorage.formatDate(selectedDateMillis)
+        val scroll = ScrollView(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 32, 48, 16)
+            setPadding(48, 32, 48, 24)
+        }
+        scroll.addView(box)
+
+        val etTitle = EditText(this).apply {
+            hint = "輸入事件內容（例如：吃藥、開會）"
+            textSize = 16f
         }
 
-        val etTitle = EditText(this).apply { hint = "事件說明（例如：吃藥、開會）" }
-        val etStart = EditText(this).apply { setText(defaultDate); hint = "開始日期 (yyyy-MM-dd)" }
-        val etEnd = EditText(this).apply { setText(defaultDate); hint = "結束日期 (yyyy-MM-dd)" }
-        val etTimes = EditText(this).apply {
-            setText("12:00, 13:00, 19:00")
-            hint = "每日提醒時間，多時段用逗號分隔 (例 12:00, 13:00, 19:00)"
+        val startCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+        val endCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+        val selectedTimes = mutableListOf<String>()
+
+        fun formatCal(c: Calendar): String = String.format(
+            Locale.getDefault(), "%04d-%02d-%02d",
+            c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH)
+        )
+
+        val switchRepeat = Switch(this).apply {
+            text = "🔁 每天同時間重複提醒"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1E3A8A"))
+            isChecked = false
+            setPadding(0, 20, 0, 12)
         }
 
-        box.addView(TextView(this).apply { text = "事件內容：" })
+        val btnStartDate = Button(this).apply {
+            text = "📅 提醒日期：${formatCal(startCal)} (點擊選擇)"
+            textSize = 14f
+            setTextColor(Color.parseColor("#1E3A8A"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EFF6FF"))
+                cornerRadius = 18f
+            }
+            setPadding(24, 24, 24, 24)
+        }
+
+        val btnEndDate = Button(this).apply {
+            text = "📅 重複結束日期：${formatCal(endCal)} (點擊選擇)"
+            textSize = 14f
+            setTextColor(Color.parseColor("#1E3A8A"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EFF6FF"))
+                cornerRadius = 18f
+            }
+            setPadding(24, 24, 24, 24)
+            visibility = View.GONE // 預設關閉重複時隱藏結束日期
+            val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 16
+            }
+            layoutParams = p
+        }
+
+        // 切換「是否每天重複」開關時的動態顯示
+        switchRepeat.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) {
+                btnStartDate.text = "📅 開始日期：${formatCal(startCal)} (點擊選擇)"
+                btnEndDate.visibility = View.VISIBLE
+                if (endCal.timeInMillis <= startCal.timeInMillis) {
+                    endCal.timeInMillis = startCal.timeInMillis
+                    endCal.add(Calendar.DAY_OF_YEAR, 3) // 預設幫往後推3天方便修改
+                    btnEndDate.text = "📅 重複結束日期：${formatCal(endCal)} (點擊選擇)"
+                }
+            } else {
+                btnStartDate.text = "📅 提醒日期：${formatCal(startCal)} (點擊選擇)"
+                btnEndDate.visibility = View.GONE
+                endCal.timeInMillis = startCal.timeInMillis
+            }
+        }
+
+        btnStartDate.setOnClickListener {
+            DatePickerDialog(
+                this,
+                { _, y, m, d ->
+                    startCal.set(y, m, d)
+                    if (switchRepeat.isChecked) {
+                        btnStartDate.text = "📅 開始日期：${formatCal(startCal)}"
+                        if (endCal.timeInMillis < startCal.timeInMillis) {
+                            endCal.set(y, m, d)
+                            btnEndDate.text = "📅 重複結束日期：${formatCal(endCal)}"
+                        }
+                    } else {
+                        btnStartDate.text = "📅 提醒日期：${formatCal(startCal)}"
+                        endCal.set(y, m, d)
+                    }
+                },
+                startCal.get(Calendar.YEAR), startCal.get(Calendar.MONTH), startCal.get(Calendar.DAY_OF_MONTH)
+            ).show()
+        }
+
+        btnEndDate.setOnClickListener {
+            DatePickerDialog(
+                this,
+                { _, y, m, d ->
+                    endCal.set(y, m, d)
+                    btnEndDate.text = "📅 重複結束日期：${formatCal(endCal)}"
+                },
+                endCal.get(Calendar.YEAR), endCal.get(Calendar.MONTH), endCal.get(Calendar.DAY_OF_MONTH)
+            ).show()
+        }
+
+        val timesListLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 12; bottomMargin = 12
+            }
+            layoutParams = p
+        }
+
+        fun renderTimeChips() {
+            timesListLayout.removeAllViews()
+            if (selectedTimes.isEmpty()) {
+                timesListLayout.addView(TextView(this).apply {
+                    text = "尚未加入提醒時間，請點擊下方按鈕開啟時鐘選擇"
+                    textSize = 13f
+                    setTextColor(Color.GRAY)
+                })
+                return
+            }
+            selectedTimes.sorted().forEach { timeStr ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#F3F4F6"))
+                        cornerRadius = 16f
+                    }
+                    setPadding(24, 14, 16, 14)
+                    val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = 10
+                    }
+                    layoutParams = p
+                }
+                val tv = TextView(this).apply {
+                    text = if (switchRepeat.isChecked) "⏰ 每天 $timeStr 重複提醒" else "⏰ $timeStr 提醒"
+                    textSize = 15f
+                    setTextColor(Color.parseColor("#111827"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btnRemove = Button(this).apply {
+                    text = "移除"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#DC2626"))
+                    setBackgroundColor(Color.TRANSPARENT)
+                    setOnClickListener {
+                        selectedTimes.remove(timeStr)
+                        renderTimeChips()
+                    }
+                }
+                row.addView(tv)
+                row.addView(btnRemove)
+                timesListLayout.addView(row)
+            }
+        }
+        renderTimeChips()
+
+        val btnPickClock = Button(this).apply {
+            text = "⏰ 點擊開啟時鐘加入「時 : 分」"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0D9488"))
+                cornerRadius = 18f
+            }
+            setPadding(24, 24, 24, 24)
+            setOnClickListener {
+                val nowCal = Calendar.getInstance()
+                TimePickerDialog(
+                    this@MainActivity,
+                    { _, hourOfDay, minute ->
+                        val formatted = String.format(Locale.getDefault(), "%02d:%02d", hourOfDay, minute)
+                        if (!selectedTimes.contains(formatted)) {
+                            selectedTimes.add(formatted)
+                            renderTimeChips()
+                        }
+                    },
+                    nowCal.get(Calendar.HOUR_OF_DAY),
+                    nowCal.get(Calendar.MINUTE),
+                    true
+                ).show()
+            }
+        }
+
+        box.addView(TextView(this).apply { text = "1. 事件說明："; setTypeface(null, Typeface.BOLD) })
         box.addView(etTitle)
-        box.addView(TextView(this).apply { text = "開始日期 (年-月-日)："; setPadding(0, 16, 0, 0) })
-        box.addView(etStart)
-        box.addView(TextView(this).apply { text = "結束日期 (年-月-日)："; setPadding(0, 16, 0, 0) })
-        box.addView(etEnd)
-        box.addView(TextView(this).apply { text = "每日重複提醒時間 (24小時制，逗號分隔)："; setPadding(0, 16, 0, 0) })
-        box.addView(etTimes)
+        box.addView(switchRepeat)
+        box.addView(TextView(this).apply { text = "2. 選擇日期："; setTypeface(null, Typeface.BOLD); setPadding(0, 8, 0, 12) })
+        box.addView(btnStartDate)
+        box.addView(btnEndDate)
+        box.addView(TextView(this).apply { text = "3. 選擇提醒時間 (可選多個時段)："; setTypeface(null, Typeface.BOLD); setPadding(0, 24, 0, 8) })
+        box.addView(timesListLayout)
+        box.addView(btnPickClock)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("新增行事曆提醒")
-            .setView(box)
-            .setPositiveButton("儲存") { _, _ ->
-                val title = etTitle.text.toString().trim().ifEmpty { "未命名事件" }
-                val startMs = EventStorage.parseDateStart(etStart.text.toString().trim())
-                val endMs = EventStorage.parseDateEnd(etEnd.text.toString().trim())
-                val times = etTimes.text.toString().split(",", "，", " ").map { it.trim() }.filter { it.contains(":") }
+            .setView(scroll)
+            .setPositiveButton("儲存", null)
+            .setNegativeButton("取消", null)
+            .create()
 
-                val nextTrigger = EventStorage.computeNextTrigger(startMs, endMs, times, System.currentTimeMillis())
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val title = etTitle.text.toString().trim().ifEmpty { "未命名事件" }
+                if (selectedTimes.isEmpty()) {
+                    Toast.makeText(this, "請先點擊綠色「⏰ 開啟時鐘」加入至少一個時間！", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val startStr = formatCal(startCal)
+                val endStr = if (switchRepeat.isChecked) formatCal(endCal) else startStr
+                val startMs = EventStorage.parseDateStart(startStr)
+                val endMs = EventStorage.parseDateEnd(endStr)
+                val nextTrigger = EventStorage.computeNextTrigger(startMs, endMs, selectedTimes, System.currentTimeMillis())
+
                 if (nextTrigger <= 0L) {
-                    Toast.makeText(this, "設定的日期或時間都已經過期了！", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "選擇的日期與時間都已經過期了，請選未來的時間！", Toast.LENGTH_LONG).show()
                 } else {
                     val item = EventItem(
                         title = title,
                         startDateMillis = startMs,
                         endDateMillis = endMs,
-                        dailyTimes = times,
+                        dailyTimes = selectedTimes.sorted(),
                         nextTriggerMillis = nextTrigger
                     )
                     EventStorage.addOrUpdate(this, item)
                     refreshList()
-                    Toast.makeText(this, "已建立！下次提醒：${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "✅ 已建立！下次提醒：${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
                 }
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }
+        dialog.show()
     }
 
     private fun showApiKeyDialog() {
