@@ -10,22 +10,29 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.text.SimpleDateFormat
 import java.util.*
-import java.util.regex.Pattern
 
 data class EventItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val startDateMillis: Long,
-    val endDateMillis: Long,
-    val hour: Int,
-    val minute: Int,
-    var nextTriggerMillis: Long
+    val startDateMillis: Long,      // 開始日 00:00:00
+    val endDateMillis: Long,        // 結束日 23:59:59
+    val dailyTimes: List<String>,   // 每日多個提醒時間，例如 ["12:00", "13:00", "19:00"]
+    var nextTriggerMillis: Long     // 下一次要響鈴的時間戳記
 )
 
 object EventStorage {
-    private const val PREF_NAME = "event_alarm_prefs"
+    private const val PREF_NAME = "event_alarm_prefs_v2"
     private const val KEY_EVENTS = "events_list"
+    private const val KEY_API = "gemini_api_key"
     private val gson = Gson()
+
+    fun getApiKey(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_API, "") ?: ""
+
+    fun saveApiKey(context: Context, key: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_API, key.trim()).apply()
+    }
 
     fun getAll(context: Context): MutableList<EventItem> {
         val json = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_EVENTS, "[]")
@@ -36,6 +43,7 @@ object EventStorage {
     fun saveAll(context: Context, list: List<EventItem>) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_EVENTS, gson.toJson(list)).apply()
+        AlarmScheduler.scheduleNext(context)
     }
 
     fun addOrUpdate(context: Context, item: EventItem) {
@@ -43,15 +51,73 @@ object EventStorage {
         list.removeAll { it.id == item.id }
         list.add(item)
         saveAll(context, list)
-        AlarmScheduler.scheduleNext(context)
     }
 
     fun removeById(context: Context, id: String) {
         val list = getAll(context)
         list.removeAll { it.id == id }
         saveAll(context, list)
-        AlarmScheduler.scheduleNext(context)
     }
+
+    // 計算從 afterMillis 之後，該事件下一個最近的提醒時間（若已超過 endDateMillis 則回傳 -1）
+    fun computeNextTrigger(startDateMillis: Long, endDateMillis: Long, dailyTimes: List<String>, afterMillis: Long): Long {
+        val validTimes = dailyTimes.mapNotNull { str ->
+            val parts = str.trim().split(":")
+            if (parts.size == 2) {
+                val h = parts[0].toIntOrNull()
+                val m = parts[1].toIntOrNull()
+                if (h != null && m != null && h in 0..23 && m in 0..59) h to m else null
+            } else null
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+
+        if (validTimes.isEmpty()) return -1L
+
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = maxOf(startDateMillis, afterMillis)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        while (cal.timeInMillis <= endDateMillis) {
+            for ((h, m) in validTimes) {
+                val candidate = (cal.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, h)
+                    set(Calendar.MINUTE, m)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+
+                if (candidate > afterMillis && candidate <= endDateMillis) {
+                    return candidate
+                }
+            }
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return -1L
+    }
+
+    fun parseDateStart(dateStr: String): Long {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val d = sdf.parse(dateStr) ?: Date()
+        return Calendar.getInstance().apply {
+            time = d
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun parseDateEnd(dateStr: String): Long {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val d = sdf.parse(dateStr) ?: Date()
+        return Calendar.getInstance().apply {
+            time = d
+            set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    fun formatDate(millis: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(millis))
+    fun formatDateTime(millis: Long): String = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(millis))
 }
 
 object AlarmScheduler {
@@ -141,7 +207,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("事件時間到了！")
-            .setContentText("點擊或滑開查看所有到期事件")
+            .setContentText("滑開或點擊查看所有到期事件")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setFullScreenIntent(fullScreenPending, true)
@@ -151,84 +217,4 @@ class AlarmReceiver : BroadcastReceiver() {
         nm.notify(999, notification)
         context.startActivity(fullScreenIntent)
     }
-}
-
-object VoiceParser {
-    fun parse(text: String): EventItem {
-        val now = Calendar.getInstance()
-        val year = now.get(Calendar.YEAR)
-
-        // 1. 解析時間 (支援：下午3點半、15點20分、中午12點、8點)
-        var hour = now.get(Calendar.HOUR_OF_DAY)
-        var minute = (now.get(Calendar.MINUTE) + 1) % 60
-        val isPM = text.contains("下午") || text.contains("晚上") || text.contains("傍晚")
-        val isNoon = text.contains("中午")
-
-        val timeMatcher = Pattern.compile("(\\d{1,2})[點時:：](\\d{1,2}|半)?").matcher(text)
-        if (timeMatcher.find()) {
-            hour = timeMatcher.group(1)?.toIntOrNull() ?: hour
-            if (isPM && hour < 12) hour += 12
-            if (isNoon && hour in 1..11) hour += 12
-            val minStr = timeMatcher.group(2)
-            minute = when (minStr) {
-                "半" -> 30
-                null -> 0
-                else -> minStr.toIntOrNull() ?: 0
-            }
-        }
-
-        // 2. 解析日期 (支援：今天、明天、後天、以及 幾月幾號到幾月幾號)
-        val dateMatcher = Pattern.compile("(\\d{1,2})月(\\d{1,2})[日號]").matcher(text)
-        val dates = mutableListOf<Pair<Int, Int>>()
-        while (dateMatcher.find()) {
-            val m = dateMatcher.group(1)?.toIntOrNull() ?: continue
-            val d = dateMatcher.group(2)?.toIntOrNull() ?: continue
-            dates.add(m to d)
-        }
-
-        val startCal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
-            when {
-                dates.isNotEmpty() -> {
-                    val targetYear = if (dates[0].first < now.get(Calendar.MONTH) + 1) year + 1 else year
-                    set(targetYear, dates[0].first - 1, dates[0].second)
-                }
-                text.contains("明天") -> add(Calendar.DAY_OF_YEAR, 1)
-                text.contains("後天") -> add(Calendar.DAY_OF_YEAR, 2)
-            }
-        }
-
-        val endCal = (startCal.clone() as Calendar).apply {
-            if (dates.size >= 2) {
-                val endYear = if (dates[1].first < dates[0].first) startCal.get(Calendar.YEAR) + 1 else startCal.get(Calendar.YEAR)
-                set(endYear, dates[1].first - 1, dates[1].second)
-            }
-            set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59)
-        }
-
-        val triggerCal = (startCal.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            if (dates.isEmpty() && !text.contains("今天") && !text.contains("明天") && !text.contains("後天")) {
-                if (timeInMillis <= System.currentTimeMillis()) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                    startCal.add(Calendar.DAY_OF_YEAR, 1)
-                    endCal.add(Calendar.DAY_OF_YEAR, 1)
-                }
-            }
-        }
-
-        return EventItem(
-            title = text,
-            startDateMillis = startCal.timeInMillis,
-            endDateMillis = endCal.timeInMillis,
-            hour = hour,
-            minute = minute,
-            nextTriggerMillis = triggerCal.timeInMillis
-        )
-    }
-
-    fun formatTime(millis: Long): String =
-        SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(millis))
 }
