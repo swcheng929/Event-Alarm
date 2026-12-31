@@ -94,7 +94,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnApiKey)
         root.addView(topBar)
 
-        // 需求 4 & 5：移除提示標題直接往上推 + 縮小輸入框字體
+        // Gemini AI 智慧編輯助理區塊
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -119,7 +119,7 @@ class MainActivity : AppCompatActivity() {
 
         etAiCommand = EditText(this).apply {
             hint = "點右側🎤語音輸入，或直接用鍵盤打字修改..."
-            textSize = 12.5f // 字形縮小一點
+            textSize = 12.5f
             minLines = 2
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
@@ -163,7 +163,7 @@ class MainActivity : AppCompatActivity() {
         aiCard.addView(btnAiSend)
         root.addView(aiCard)
 
-        // 自訂視覺化月曆卡片（支援依事件數量顯示 紅點 / 紅+黃 / 紅+黃+藍）
+        // 自訂視覺化月曆卡片
         val calCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -214,7 +214,6 @@ class MainActivity : AppCompatActivity() {
         calHeaderRow.addView(btnNextMonth)
         calCard.addView(calHeaderRow)
 
-        // 星期標頭列 (日 一 二 三 四 五 六)
         val weekHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 4, 0, 8)
@@ -236,7 +235,7 @@ class MainActivity : AppCompatActivity() {
         calCard.addView(calendarGridContainer)
         root.addView(calCard)
 
-        // 需求 6：移除「10秒測試」，手動新增按鈕獨佔整排
+        // 手動新增按鈕
         val btnAddManual = Button(this).apply {
             text = "➕ 手動新增 (日曆/時鐘)"
             textSize = 15f
@@ -250,7 +249,7 @@ class MainActivity : AppCompatActivity() {
                 bottomMargin = 24
             }
             layoutParams = p
-            setOnClickListener { showManualAddDialog() }
+            setOnClickListener { showManualAddDialog(null) }
         }
         root.addView(btnAddManual)
 
@@ -261,10 +260,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 16)
         }
         tvSelectedDateTitle = TextView(this).apply {
-            textSize = 16f
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#1F2937"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 12
+            }
         }
         btnToggleFilter = Button(this).apply {
             text = "顯示全部"
@@ -302,7 +303,6 @@ class MainActivity : AppCompatActivity() {
         refreshList()
     }
 
-    // 繪製自訂月曆，並依當日事件數量顯示：1件=紅點、2件=紅+黃、3件以上=紅+黃+藍
     private fun renderCustomCalendar() {
         val year = displayedMonthCal.get(Calendar.YEAR)
         val month = displayedMonthCal.get(Calendar.MONTH)
@@ -317,7 +317,7 @@ class MainActivity : AppCompatActivity() {
             set(year, month, 1, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val firstDayOfWeek = firstDayCal.get(Calendar.DAY_OF_WEEK) - 1 // 0(日) ~ 6(六)
+        val firstDayOfWeek = firstDayCal.get(Calendar.DAY_OF_WEEK) - 1
         val maxDaysInMonth = firstDayCal.getActualMaximum(Calendar.DAY_OF_MONTH)
 
         var currentDay = 1
@@ -345,7 +345,6 @@ class MainActivity : AppCompatActivity() {
                 val dayStart = EventStorage.parseDateStart(cellDateStr)
                 val dayEnd = EventStorage.parseDateEnd(cellDateStr)
 
-                // 計算該日有多少件提醒事件
                 val eventCount = allEvents.count { it.startDateMillis <= dayEnd && it.endDateMillis >= dayStart }
                 val isSelected = (cellDateStr == selectedDateStr)
 
@@ -367,7 +366,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 cell.addView(tvDay)
 
-                // 圓點標記列：1件紅點、2件紅+黃、3件以上紅+黃+藍
                 val dotsRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
@@ -375,9 +373,9 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val dotColors = when {
-                    eventCount == 1 -> listOf("#EF4444") // 紅點
-                    eventCount == 2 -> listOf("#EF4444", "#F59E0B") // 紅點 + 黃點
-                    eventCount >= 3 -> listOf("#EF4444", "#F59E0B", "#3B82F6") // 紅點 + 黃點 + 藍點
+                    eventCount == 1 -> listOf("#EF4444")
+                    eventCount == 2 -> listOf("#EF4444", "#F59E0B")
+                    eventCount >= 3 -> listOf("#EF4444", "#F59E0B", "#3B82F6")
                     else -> emptyList()
                 }
 
@@ -433,10 +431,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (showAllEventsMode) {
-            tvSelectedDateTitle.text = "📋 全部排程事件 (共 ${allEvents.size} 筆)"
+            tvSelectedDateTitle.text = "📋 全部排程 (${allEvents.size} 筆)"
             btnToggleFilter.text = "只看 $dateStr"
         } else {
-            tvSelectedDateTitle.text = "📌 $dateStr 事件 (${displayEvents.size}/${allEvents.size} 筆)"
+            tvSelectedDateTitle.text = "📌 $dateStr (${displayEvents.size}/${allEvents.size} 筆)"
             btnToggleFilter.text = "顯示全部 (${allEvents.size})"
         }
 
@@ -465,7 +463,7 @@ class MainActivity : AppCompatActivity() {
                     setColor(Color.WHITE)
                     cornerRadius = 24f
                 }
-                setPadding(32, 28, 24, 28)
+                setPadding(32, 26, 24, 26)
                 val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = 20
                 }
@@ -474,7 +472,9 @@ class MainActivity : AppCompatActivity() {
 
             val info = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = 16
+                }
             }
             val tvTitle = TextView(this).apply {
                 text = item.title
@@ -492,6 +492,32 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, 8, 0, 0)
             }
 
+            // 右側操作按鈕列：上下排列「修改」與「刪除」
+            val btnCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+
+            val btnEdit = Button(this).apply {
+                text = "修改"
+                textSize = 12f
+                setTextColor(Color.parseColor("#1D4ED8"))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#DBEAFE"))
+                    cornerRadius = 16f
+                }
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(28, 18, 28, 18)
+                val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = 12
+                }
+                layoutParams = p
+                setOnClickListener {
+                    showManualAddDialog(item)
+                }
+            }
+
             val btnDel = Button(this).apply {
                 text = "刪除"
                 textSize = 12f
@@ -500,22 +526,29 @@ class MainActivity : AppCompatActivity() {
                     setColor(Color.parseColor("#FEE2E2"))
                     cornerRadius = 16f
                 }
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(28, 18, 28, 18)
                 setOnClickListener {
                     EventStorage.removeById(this@MainActivity, item.id)
                     refreshAllUI()
                 }
             }
 
+            btnCol.addView(btnEdit)
+            btnCol.addView(btnDel)
+
             info.addView(tvTitle)
             info.addView(tvDetail)
             card.addView(info)
-            card.addView(btnDel)
+            card.addView(btnCol)
             listContainer.addView(card)
         }
     }
 
-    // 需求 1, 2, 3：移除「例如」字樣、移除重複開關、點擊選擇日期可選起始與結束日期（預設同日）
-    private fun showManualAddDialog() {
+    // 同時支援「新增」與「修改」事件（傳入 existingItem 即為修改模式）
+    private fun showManualAddDialog(existingItem: EventItem? = null) {
+        val isEdit = existingItem != null
         val scroll = ScrollView(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -526,11 +559,16 @@ class MainActivity : AppCompatActivity() {
         val etTitle = EditText(this).apply {
             hint = "輸入事件內容"
             textSize = 16f
+            if (isEdit) setText(existingItem!!.title)
         }
 
-        val startCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
-        val endCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
-        val selectedTimes = mutableListOf<String>()
+        val startCal = Calendar.getInstance().apply {
+            timeInMillis = existingItem?.startDateMillis ?: selectedDateMillis
+        }
+        val endCal = Calendar.getInstance().apply {
+            timeInMillis = existingItem?.endDateMillis ?: selectedDateMillis
+        }
+        val selectedTimes = existingItem?.dailyTimes?.toMutableList() ?: mutableListOf()
 
         fun formatCal(c: Calendar): String = String.format(
             Locale.getDefault(), "%04d-%02d-%02d",
@@ -538,7 +576,6 @@ class MainActivity : AppCompatActivity() {
         )
 
         val btnDateRange = Button(this).apply {
-            text = "📅 ${formatCal(startCal)} (單日，點擊可改起訖日期)"
             textSize = 14f
             setTextColor(Color.parseColor("#1E3A8A"))
             background = GradientDrawable().apply {
@@ -557,14 +594,14 @@ class MainActivity : AppCompatActivity() {
                 "📅 $s ~ $e (每天重複)"
             }
         }
+        updateDateButtonText()
 
-        // 點進去先選起始日期（預設結束與起始同日），再詢問是否另外選擇結束日期
         btnDateRange.setOnClickListener {
             val startPicker = DatePickerDialog(
                 this,
                 { _, y, m, d ->
                     startCal.set(y, m, d)
-                    endCal.set(y, m, d) // 預設起始與結束同日
+                    endCal.set(y, m, d)
                     updateDateButtonText()
 
                     AlertDialog.Builder(this)
@@ -678,7 +715,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 緊湊排版：1.事件說明 -> 2.選擇日期 -> 3.選擇提醒時間
         box.addView(TextView(this).apply { text = "1. 事件說明："; setTypeface(null, Typeface.BOLD) })
         box.addView(etTitle)
         box.addView(TextView(this).apply { text = "2. 選擇日期："; setTypeface(null, Typeface.BOLD); setPadding(0, 18, 0, 10) })
@@ -688,7 +724,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(btnPickClock)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("新增行事曆提醒")
+            .setTitle(if (isEdit) "修改行事曆提醒" else "新增行事曆提醒")
             .setView(scroll)
             .setPositiveButton("儲存", null)
             .setNegativeButton("取消", null)
@@ -710,20 +746,32 @@ class MainActivity : AppCompatActivity() {
                 if (nextTrigger <= 0L) {
                     Toast.makeText(this, "選擇的日期與時間都已經過期了，請選未來的時間！", Toast.LENGTH_LONG).show()
                 } else {
-                    val item = EventItem(
-                        title = title,
-                        startDateMillis = startMs,
-                        endDateMillis = endMs,
-                        dailyTimes = selectedTimes.sorted(),
-                        nextTriggerMillis = nextTrigger
-                    )
+                    val item = if (isEdit) {
+                        EventItem(
+                            id = existingItem!!.id, // 保留原本 ID 進行覆蓋更新
+                            title = title,
+                            startDateMillis = startMs,
+                            endDateMillis = endMs,
+                            dailyTimes = selectedTimes.sorted(),
+                            nextTriggerMillis = nextTrigger
+                        )
+                    } else {
+                        EventItem(
+                            title = title,
+                            startDateMillis = startMs,
+                            endDateMillis = endMs,
+                            dailyTimes = selectedTimes.sorted(),
+                            nextTriggerMillis = nextTrigger
+                        )
+                    }
                     EventStorage.addOrUpdate(this, item)
                     selectedDateMillis = startMs
                     displayedMonthCal.timeInMillis = startMs
                     displayedMonthCal.set(Calendar.DAY_OF_MONTH, 1)
                     showAllEventsMode = true
                     refreshAllUI()
-                    Toast.makeText(this, "✅ 已建立！下次提醒：${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
+                    val actionMsg = if (isEdit) "✅ 已修改！下次提醒：" else "✅ 已建立！下次提醒："
+                    Toast.makeText(this, "$actionMsg${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
                     dialog.dismiss()
                 }
             }
