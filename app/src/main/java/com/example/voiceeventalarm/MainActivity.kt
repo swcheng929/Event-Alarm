@@ -683,4 +683,130 @@ class MainActivity : AppCompatActivity() {
                         cornerRadius = 16f
                     }
                     setPadding(24, 12, 16, 12)
-                    val
+                    val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = 8
+                    }
+                    layoutParams = p
+                }
+                val tv = TextView(this).apply {
+                    text = "⏰ $timeStr 提醒"
+                    textSize = 15f
+                    setTextColor(Color.parseColor("#111827"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btnRemove = Button(this).apply {
+                    text = "移除"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#DC2626"))
+                    setBackgroundColor(Color.TRANSPARENT)
+                    setOnClickListener {
+                        selectedTimes.remove(timeStr)
+                        renderTimeChips()
+                    }
+                }
+                row.addView(tv)
+                row.addView(btnRemove)
+                timesListLayout.addView(row)
+            }
+        }
+        renderTimeChips()
+
+        val btnPickClock = Button(this).apply {
+            text = "⏰ 點擊開啟時鐘加入「時 : 分」"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0D9488"))
+                cornerRadius = 18f
+            }
+            setPadding(24, 22, 24, 22)
+            setOnClickListener {
+                val nowCal = Calendar.getInstance()
+                TimePickerDialog(
+                    this@MainActivity,
+                    { _, hourOfDay, minute ->
+                        val formatted = String.format(Locale.getDefault(), "%02d:%02d", hourOfDay, minute)
+                        if (!selectedTimes.contains(formatted)) {
+                            selectedTimes.add(formatted)
+                            renderTimeChips()
+                        }
+                    },
+                    nowCal.get(Calendar.HOUR_OF_DAY),
+                    nowCal.get(Calendar.MINUTE),
+                    true
+                ).show()
+            }
+        }
+
+        box.addView(TextView(this).apply { text = "1. 事件說明："; setTypeface(null, Typeface.BOLD) })
+        box.addView(etTitle)
+        box.addView(TextView(this).apply { text = "2. 選擇日期："; setTypeface(null, Typeface.BOLD); setPadding(0, 18, 0, 10) })
+        box.addView(btnDateRange)
+        box.addView(TextView(this).apply { text = "3. 選擇提醒時間 (可選多個時段)："; setTypeface(null, Typeface.BOLD); setPadding(0, 18, 0, 6) })
+        box.addView(timesListLayout)
+        box.addView(btnPickClock)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (isEdit) "修改行事曆提醒" else "新增行事曆提醒")
+            .setView(scroll)
+            .setPositiveButton("儲存", null)
+            .setNegativeButton("取消", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val title = etTitle.text.toString().trim().ifEmpty { "未命名事件" }
+                if (selectedTimes.isEmpty()) {
+                    Toast.makeText(this, "請先點擊綠色「⏰ 開啟時鐘」加入至少一個時間！", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val startStr = formatCal(startCal)
+                val endStr = formatCal(endCal)
+                val startMs = EventStorage.parseDateStart(startStr)
+                val endMs = EventStorage.parseDateEnd(endStr)
+                val nextTrigger = EventStorage.computeNextTrigger(startMs, endMs, selectedTimes, System.currentTimeMillis())
+
+                if (nextTrigger <= 0L) {
+                    Toast.makeText(this, "選擇的日期與時間都已經過期了，請選未來的時間！", Toast.LENGTH_LONG).show()
+                } else {
+                    val item = if (isEdit) {
+                        EventItem(
+                            id = existingItem!!.id,
+                            title = title,
+                            startDateMillis = startMs,
+                            endDateMillis = endMs,
+                            dailyTimes = selectedTimes.sorted(),
+                            nextTriggerMillis = nextTrigger
+                        )
+                    } else {
+                        EventItem(
+                            title = title,
+                            startDateMillis = startMs,
+                            endDateMillis = endMs,
+                            dailyTimes = selectedTimes.sorted(),
+                            nextTriggerMillis = nextTrigger
+                        )
+                    }
+                    EventStorage.addOrUpdate(this, item)
+                    selectedDateMillis = startMs
+                    displayedMonthCal.timeInMillis = startMs
+                    displayedMonthCal.set(Calendar.DAY_OF_MONTH, 1)
+                    showAllEventsMode = true
+                    refreshAllUI()
+                    val actionMsg = if (isEdit) "✅ 已修改！下次提醒：" else "✅ 已建立！下次提醒："
+                    Toast.makeText(this, "$actionMsg${EventStorage.formatDateTime(nextTrigger)}", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+            }
+        }
+    }
+}
